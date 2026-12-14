@@ -1,3 +1,7 @@
+## Chay local voi du lieu demo
+
+Xem [LOCAL-DEMO.md](LOCAL-DEMO.md). Chay `START-LOCAL.cmd` de mo FE/BE voi dung cong va nap demo mot lan.
+
 # NexusOMS Local
 
 OMS standalone thu gọn từ Noxus-V3. React/Vite + ASP.NET Core 10 + SQLite. Không cần tài khoản, key, dịch vụ hoặc migration Supabase. Các tài khoản dưới đây là tài khoản local, không xác thực với dịch vụ bên ngoài.
@@ -30,7 +34,7 @@ Mật khẩu khởi tạo cho tất cả tài khoản: `LocalOms!2026`.
 
 Admin/ops/checker/viewer có scope ba shop mẫu TikTok, Shopee, Website. Mỗi màn hình chỉ đọc một shop. TikTok/Shopee/Website dùng bảng raw-state riêng. Ba shop mẫu dùng chung kho WH-DEMO, không tạo ba bộ tồn. Shop B thuộc pháp nhân/kho riêng.
 
-Các tài khoản và shop là dữ liệu mẫu cho phát triển trên máy cá nhân. Không có đơn, SKU hoặc tồn được tạo ngầm. API chỉ bind loopback mặc định.
+Các tài khoản và shop là dữ liệu mẫu cho phát triển trên máy cá nhân. Khi không bật DemoData__Enabled, API không tự nạp đơn/SKU/tồn. Lệnh dev:local và START-LOCAL.cmd bật bộ demo riêng mô tả trong LOCAL-DEMO.md. API chỉ bind loopback mặc định.
 
 ## Nhập dữ liệu lần đầu
 

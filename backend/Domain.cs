@@ -230,14 +230,14 @@ public static class Domain
         return o;
     }
     private static void PhysicalEvidence(ActionRequest req) => Require(req.Evidence.Trim().Length > 0 && Utc(req.OccurredAt), "Ghi nhận kết quả kho cần chứng cứ và thời điểm UTC.");
-    public static Case CaseAction(State s, LocalUser user, Case item, CaseRequest req)
+    public static Case CaseAction(State s, LocalUser user, Case item, CaseRequest req, IEnumerable<LocalUser>? directory = null)
     {
         Role(user, "admin", "ops", "checker"); Version(item.Version, req.ExpectedVersion);
         Require(item.Status != "Closed", "Hồ sơ đã đóng; tạo hồ sơ điều chỉnh mới.", 409);
         switch (req.Action)
         {
             case "ASSIGN":
-                Require(s.Users.Any(u => u.Id == req.Owner && u.ShopIds.Contains(item.ShopId) && u.Role != "viewer"), "Owner không có quyền trong shop.");
+                Require((directory??s.Users).Any(u => u.Id == req.Owner && u.ShopIds.Contains(item.ShopId) && u.Role != "viewer"), "Owner không có quyền trong shop.");
                 Require(Utc(req.DueAt), "Cần hạn xử lý UTC.");
                 item.Owner = req.Owner; item.DueAt = req.DueAt; item.Status = "InProgress"; break;
             case "WAIT_EXTERNAL":

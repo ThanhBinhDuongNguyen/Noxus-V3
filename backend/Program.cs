@@ -1,3 +1,4 @@
+﻿using Prototype.Access;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -54,6 +55,7 @@ builder.WebHost.ConfigureKestrel(options =>
 {
     options.AddServerHeader = false;
 });
+builder.AddModuleAccess();
 var app = builder.Build();
 app.Use(async (context, next) =>
 {
@@ -80,8 +82,28 @@ app.Use(async (ctx, next) =>
     catch (ApiError ex) { ctx.Response.StatusCode = ex.Status; await ctx.Response.WriteAsJsonAsync(new { error = ex.Message }); }
     catch (BadHttpRequestException) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsJsonAsync(new { error = "JSON/yêu cầu không hợp lệ." }); }
 });
-app.UseAuthentication(); app.UseAuthorization();
+app.UseAuthentication();
+app.Use(async (ctx,next)=>{
+ if(ctx.User.Identity?.IsAuthenticated==true&&!ctx.User.HasClaim(x=>x.Type=="access_account")){
+  var native=ctx.RequestServices.GetRequiredService<Store>().Read(s=>{var u=s.Users.Find(x=>x.Id==ctx.User.FindFirstValue(ClaimTypes.NameIdentifier));return new{user=u,shops=s.Shops.Where(x=>u!=null&&u.ShopIds.Contains(x.Id)).ToArray()};});
+  if(native.user is not null&&ctx.User.Identity is ClaimsIdentity identity){identity.AddClaim(new(ClaimTypes.Name,native.user.Id));identity.AddClaim(new(ClaimTypes.Role,native.user.Role));identity.AddClaim(new("nexus_display_name",native.user.Name));foreach(var shop in native.shops){identity.AddClaim(new("shop",shop.Id));identity.AddClaim(new("legalEntity",shop.LegalEntityId));identity.AddClaim(new("warehouse",shop.WarehouseId));identity.AddClaim(new("channel",shop.Channel));}}
+ }
+ await next();
+});
+app.UsePrototypeAccess(); app.UseAuthorization();
 app.MapGet("/api/health", () => new { status = "ok", mode = "Local", storage = "SQLite" });
+static string[] PermissionsFor(string role) => role switch
+{
+    "admin" => ["read", "reports.read", "reports.export", "imports.preview", "imports.commit", "catalog.write", "orders.reserve", "orders.release", "orders.cancel", "orders.expire", "orders.payment.record", "orders.source.record", "exceptions.propose", "exceptions.approve", "inventory.adjust", "sources.approve"],
+    "checker" => ["read", "reports.read", "reports.export", "imports.preview", "imports.commit", "orders.reserve", "orders.release", "orders.cancel", "orders.expire", "orders.payment.record", "orders.source.record", "exceptions.propose", "exceptions.approve", "inventory.adjust", "sources.approve"],
+    "ops" => ["read", "reports.read", "reports.export", "imports.preview", "imports.commit", "orders.reserve", "orders.release", "orders.cancel", "orders.expire", "orders.payment.record", "orders.source.record", "exceptions.propose"],
+    _ => ["read", "reports.read"],
+};
+app.MapGet("/api/demo-accounts", (Store db, IWebHostEnvironment env) =>
+{
+    if (!env.IsDevelopment()) return Results.Ok(Array.Empty<object>());
+    return Results.Ok(db.Read(s => s.Users.Select(u => new { u.Id, u.Name, u.Role, shops = u.ShopIds })));
+});
 app.MapPost("/internal/contracts/H03/events", PimMappings.Receive);
 app.MapPost("/api/login", async (LoginRequest req, Store db, HttpContext ctx) =>
 {
@@ -92,7 +114,7 @@ app.MapPost("/api/login", async (LoginRequest req, Store db, HttpContext ctx) =>
         "Sai tài khoản hoặc mật khẩu.", 401);
     var claims = new[] { new Claim(ClaimTypes.NameIdentifier, user!.Id) };
     await ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)));
-    return Results.Ok(new { user.Id, user.Name, user.Role });
+    return Results.Ok(new { user.Id, user.Name, user.Role, permissions = PermissionsFor(user.Role) });
 }).RequireRateLimiting("sign-in");
 var api = app.MapGroup("/api").RequireAuthorization();
 api.AddEndpointFilter(async (context, next) =>
@@ -104,23 +126,26 @@ api.AddEndpointFilter(async (context, next) =>
     }
     return await next(context);
 });
-static LocalUser User(State s, HttpContext ctx) => s.Users.Find(u => u.Id == ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)) ?? throw new ApiError(401, "Phiên không hợp lệ.");
+static LocalUser User(State s, HttpContext ctx) =>
+    ctx.User.HasClaim(x=>x.Type=="access_account") ? new LocalUser(ctx.User.Identity!.Name!,ctx.User.FindFirstValue("nexus_display_name")??ctx.User.Identity.Name!,ctx.User.FindFirstValue(ClaimTypes.Role)??"viewer","",ctx.User.FindAll("shop").Select(x=>x.Value).ToArray()) : s.Users.Find(u => u.Id == ctx.User.FindFirstValue(ClaimTypes.NameIdentifier)) ?? throw new ApiError(401, "Phiên không hợp lệ.");
+static IEnumerable<LocalUser> ManagedPeople(HttpContext ctx,string shop)=>ctx.RequestServices.GetRequiredService<AccessDirectory>().People(shop,"cases").Select(x=>new LocalUser(x.Username,x.DisplayName,x.Role,"",x.Shops));
 static Shop ShopFor(State s, HttpContext ctx) => Domain.Scope(s, User(s, ctx), ctx.Request.Query["shopId"].ToString());
 static Order OrderFor(State s, Shop shop, string id) => s.Orders.Find(o => o.Id == id && o.ShopId == shop.Id) ?? throw new ApiError(404, "Không tìm thấy đơn trong shop.");
 static Batch BatchFor(State s, Shop shop, string id) => s.Batches.Find(b => b.Id == id && b.ShopId == shop.Id) ?? throw new ApiError(404, "Không tìm thấy batch trong shop.");
-api.MapGet("/session", (Store db, HttpContext ctx) => db.Read(s => { var u = User(s, ctx); return new { user = new { u.Id, u.Name, u.Role }, shops = s.Shops.Where(x => u.ShopIds.Contains(x.Id)) }; }));
+api.MapGet("/session", (Store db, HttpContext ctx) => db.Read(s => { var u = User(s, ctx); return new { user = new { u.Id, u.Name, u.Role, permissions = PermissionsFor(u.Role) }, shops = s.Shops.Where(x => u.ShopIds.Contains(x.Id)) }; }));
 api.MapPost("/logout", async (HttpContext ctx) => { await ctx.SignOutAsync(); return Results.NoContent(); });
 api.MapGet("/workspace", (Store db, HttpContext ctx) => db.Read(s =>
 {
     var shop = ShopFor(s, ctx);
-    return new { shop, warehouseIntegrationEnabled = WarehouseBridge.IsConfigured(app.Configuration, app.Environment), orders = s.Orders.Where(o => o.ShopId == shop.Id).OrderByDescending(o => o.OrderAt),
-        skus = s.Skus.Where(x => x.LegalEntityId == shop.LegalEntityId), mappings = s.Mappings.Where(x => x.ShopId == shop.Id),
-        stocks = s.Stocks.Where(x => x.WarehouseId == shop.WarehouseId),
-        batches = s.Batches.Where(x => x.ShopId == shop.Id).OrderByDescending(x => x.CreatedAt).Select(b => new { b.Id, b.Kind, b.Source, b.FileName, b.Checksum, b.CreatedAt, b.CommittedAt, b.OriginalBatchId,
+    var access=ctx.RequestServices.GetRequiredService<AccessDirectory>();bool visible(string feature)=>access.Can(ctx.User,feature);
+    return new { shop, warehouseIntegrationEnabled = WarehouseBridge.IsConfigured(app.Configuration, app.Environment), orders = s.Orders.Where(o => (visible("orders")||visible("allocation"))&&o.ShopId == shop.Id).OrderByDescending(o => o.OrderAt),
+        skus = s.Skus.Where(x => (visible("catalog")||visible("orders")||visible("allocation"))&&x.LegalEntityId == shop.LegalEntityId), mappings = s.Mappings.Where(x => visible("catalog")&&x.ShopId == shop.Id),
+        stocks = s.Stocks.Where(x => (visible("allocation")||visible("catalog"))&&x.WarehouseId == shop.WarehouseId),
+        batches = s.Batches.Where(x => visible("imports")&&x.ShopId == shop.Id).OrderByDescending(x => x.CreatedAt).Select(b => new { b.Id, b.Kind, b.Source, b.FileName, b.Checksum, b.CreatedAt, b.CommittedAt, b.OriginalBatchId,
             total = b.Rows.Count, accepted = b.Rows.Count(r => r.Classification == "accepted"), duplicate = b.Rows.Count(r => r.Classification == "duplicate"), rejected = b.Rows.Count(r => r.Classification == "rejected"), pending = b.Rows.Count(r => r.Classification == "pending") }),
-        cases = s.Cases.Where(x => x.ShopId == shop.Id), events = s.Events.Where(x => x.ShopId == shop.Id).OrderByDescending(x => x.RecordedAt),
-        stockEntries = s.StockEntries.Where(x => x.ShopId == shop.Id), outbox = s.Outbox.Where(x => x.ShopId == shop.Id), settings = s.Settings,
-        users = s.Users.Where(x => x.ShopIds.Contains(shop.Id)).Select(x => new { x.Id, x.Name, x.Role }) };
+        cases = s.Cases.Where(x => visible("cases")&&x.ShopId == shop.Id), events = s.Events.Where(x => visible("settings")&&x.ShopId == shop.Id).OrderByDescending(x => x.RecordedAt),
+        stockEntries = s.StockEntries.Where(x => visible("settings")&&x.ShopId == shop.Id), outbox = s.Outbox.Where(x => visible("settings")&&x.ShopId == shop.Id), settings = s.Settings,
+        users = s.Users.Concat(ManagedPeople(ctx,shop.Id)).Where(x => visible("cases")&&x.ShopIds.Contains(shop.Id)).Select(x => new { x.Id, x.Name, x.Role }) };
 }));
 api.MapGet("/imports/template/{kind}", (string kind, Store db, HttpContext ctx) => { db.Read(s => ShopFor(s, ctx)); return Results.File(Encoding.UTF8.GetBytes("\uFEFF" + Imports.Template(kind)), "text/csv; charset=utf-8", kind + ".csv"); });
 api.MapPost("/imports/preview", (ImportRequest req, Store db, HttpContext ctx) => db.Write(s =>
@@ -218,7 +243,7 @@ api.MapPost("/cases/{id}/actions", (string id, CaseRequest req, Store db, HttpCo
 {
     var shop = ShopFor(s, ctx); var u = User(s, ctx); Domain.Role(u, "admin", "ops", "checker");
     var item = s.Cases.Find(c => c.Id == id && c.ShopId == shop.Id) ?? throw new ApiError(404, "Không có hồ sơ trong shop.");
-    return Domain.Once(s, u, shop.Id, "case:" + id, req.RequestId, req, () => Domain.CaseAction(s, u, item, req));
+    return Domain.Once(s, u, shop.Id, "case:" + id, req.RequestId, req, () => Domain.CaseAction(s, u, item, req, s.Users.Concat(ManagedPeople(ctx,shop.Id))));
 }));
 api.MapPost("/stock/verify", (ActionRequest req, Store db, HttpContext ctx) => db.Write(s =>
 {
@@ -272,6 +297,7 @@ api.MapGet("/orders/{id}/release.csv", (string id, Store db, HttpContext ctx) =>
 api.MapGet("/reports", (Store db, HttpContext ctx) => db.Read(s => Report(s, ctx)));
 api.MapGet("/reports/export", (Store db, HttpContext ctx) => db.Write(s =>
 {
+    var u = User(s, ctx); Domain.Role(u, "admin", "checker", "ops");
     var report = Report(s, ctx);
     var metadata = new Dictionary<string, string> { ["shopId"] = report.Shop.Id, ["channel"] = report.Shop.Channel,
         ["from"] = report.From, ["to"] = report.To, ["statusFilter"] = report.StatusFilter, ["timezone"] = report.Timezone,
@@ -299,6 +325,8 @@ static ReportResult Report(State s, HttpContext ctx)
         s.Batches.Any(b => b.ShopId == shop.Id && b.Kind == "orders" && b.CommittedAt != null) ? "ImportedDataOnly" : "MissingSource",
         orders.Sum(o => o.Lines.Sum(l => l.NetMinor)), orders);
 }
+if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("DemoData:Enabled"))
+    UiDemoSeed.Initialize(app.Services.GetRequiredService<Store>());
 app.Run();
 record ReportResult(Shop Shop, string From, string To, string StatusFilter, string Timezone, string SnapshotAt, string DefinitionVersion,
     int OrderCount, int UnknownCount, int UnresolvedBatchCount, string Coverage, long NetMinor, List<Order> Orders);

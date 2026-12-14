@@ -24,6 +24,19 @@ public sealed class Store
         cmd.ExecuteNonQuery();
         if (configuredShops is not null && !Read(state => state.Shops.OrderBy(shop => shop.Id).SequenceEqual(configuredShops.OrderBy(shop => shop.Id))))
             throw new InvalidOperationException("Configured OMS shops differ from the persisted shops. Use a fresh production volume or migrate shop definitions before starting.");
+        if(configuredUsers is null)EnsureDemoUsers();
+    }
+    private void EnsureDemoUsers()
+    {
+        Write(s =>
+        {
+            if (s.Users.Any(u => u.Id == "ops2")) return false;
+            var ops = s.Users.Find(u => u.Id == "ops");
+            string[] shops = ops?.ShopIds ?? ["SHOP-DEMO", "SHOP-SHOPEE", "SHOP-D2C"];
+            var hasher = new PasswordHasher<string>();
+            s.Users.Add(new LocalUser("ops2", "Vận hành 2", "ops", hasher.HashPassword("ops2", "LocalOms!2026"), shops));
+            return true;
+        });
     }
     private SqliteConnection Open()
     {
@@ -72,7 +85,9 @@ public sealed class Store
         var hasher = new PasswordHasher<string>();
         state.Users = new[] { ("admin", "Quản trị local", "admin", normalShops),
             ("checker", "Người kiểm duyệt", "checker", normalShops),
-            ("ops", "Vận hành", "ops", normalShops), ("viewer", "Chỉ xem", "viewer", normalShops),
+            ("ops", "Vận hành 1", "ops", normalShops),
+            ("ops2", "Vận hành 2", "ops", normalShops),
+            ("viewer", "Chỉ xem", "viewer", normalShops),
             ("shopb", "Người xem shop B", "viewer", new[] { "SHOP-B" }) }
             .Select(u => new LocalUser(u.Item1, u.Item2, u.Item3, hasher.HashPassword(u.Item1, "LocalOms!2026"), u.Item4)).ToList();
         // Empty operational data; samples are imported explicitly by the user.

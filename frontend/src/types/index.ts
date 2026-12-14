@@ -1,4 +1,4 @@
-export interface User { id: string; name: string; role: 'admin' | 'ops' | 'checker' | 'viewer' }
+export interface User { id: string; name: string; role: 'admin' | 'ops' | 'checker' | 'viewer'; permissions?: string[] }
 export interface Shop { id: string; name: string; channel: string; legalEntityId: string; warehouseId: string }
 export interface Session { user: User; shops: Shop[] }
 export interface Line { sourceLineId: string; listingId: string; variantId: string; skuId: string; mappingVersion: number; uom: string; qty: number; netMinor: number; currency: string }

@@ -27,3 +27,10 @@ backend/data/
 .local-tools/
 .test-data/
 scripts/.data/
+
+# Local artifacts retained from the pre-split layout
+/node_modules/
+/dist/
+/server/bin/
+/server/obj/
+/server/data/
