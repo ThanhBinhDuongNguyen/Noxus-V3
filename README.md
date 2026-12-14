@@ -1,3 +1,7 @@
+## Chay local voi du lieu demo
+
+Xem [LOCAL-DEMO.md](LOCAL-DEMO.md). Chay `START-LOCAL.cmd` de mo FE/BE voi dung cong va nap demo mot lan.
+
 # NexusOMS Local
 
 OMS standalone thu gọn từ Noxus-V3. React/Vite + ASP.NET Core 10 + SQLite. Không cần tài khoản, key, dịch vụ hoặc migration Supabase. Các tài khoản dưới đây là tài khoản local, không xác thực với dịch vụ bên ngoài.
@@ -7,14 +11,14 @@ OMS standalone thu gọn từ Noxus-V3. React/Vite + ASP.NET Core 10 + SQLite. K
 Yêu cầu Node.js 22.12+ (hoặc 20.19+) và .NET SDK 10.
 
 ```powershell
-cd 'E:\7 Project\prototypes\03-oms\Noxus-V3'
+cd 'E:\7 Project\prototypes\03-oms\Noxus-V3\frontend'
 npm install
 npm run dev:local
 ```
 
 Mở http://127.0.0.1:5173. Script build API rồi chạy API tại 127.0.0.1:5080 và Vite tại 127.0.0.1:5173. Ctrl+C dừng cả hai. Cần mạng khi cài dependency lần đầu, sau đó ứng dụng hoạt động local. Không cần `.env`.
 
-Nếu muốn chạy riêng hai terminal: `npm run dev:api` và `npm run dev`.
+Nếu muốn chạy riêng hai terminal, chạy `npm run dev:api` và `npm run dev` từ `frontend/`.
 
 ## Đăng nhập local
 
@@ -30,16 +34,16 @@ Mật khẩu khởi tạo cho tất cả tài khoản: `LocalOms!2026`.
 
 Admin/ops/checker/viewer có scope ba shop mẫu TikTok, Shopee, Website. Mỗi màn hình chỉ đọc một shop. TikTok/Shopee/Website dùng bảng raw-state riêng. Ba shop mẫu dùng chung kho WH-DEMO, không tạo ba bộ tồn. Shop B thuộc pháp nhân/kho riêng.
 
-Các tài khoản và shop là dữ liệu mẫu cho phát triển trên máy cá nhân. Không có đơn, SKU hoặc tồn được tạo ngầm. API chỉ bind loopback mặc định.
+Các tài khoản và shop là dữ liệu mẫu cho phát triển trên máy cá nhân. Khi không bật DemoData__Enabled, API không tự nạp đơn/SKU/tồn. Lệnh dev:local và START-LOCAL.cmd bật bộ demo riêng mô tả trong LOCAL-DEMO.md. API chỉ bind loopback mặc định.
 
 ## Nhập dữ liệu lần đầu
 
 Vào **Nhập dữ liệu**, chọn đúng shop rồi lần lượt preview và commit:
 
-1. `public/samples/sku.csv`.
-2. `public/samples/mapping.csv`.
-3. `public/samples/opening_stock.csv` (chỉ khởi tạo một lần).
-4. `public/samples/orders.csv`.
+1. `frontend/public/samples/sku.csv`.
+2. `frontend/public/samples/mapping.csv`.
+3. `frontend/public/samples/opening_stock.csv` (chỉ khởi tạo một lần).
+4. `frontend/public/samples/orders.csv`.
 
 Mẫu lấy từ bộ tài liệu r2 và giữ nguyên ngày 16/11/2026. Chọn kỳ bao gồm ngày này. Tồn mẫu đã cũ hơn 24 giờ: sau khi đối chiếu, vào **Catalog & tồn tối thiểu** ghi nhận chứng cứ xác nhận số lượng không đổi trước khi giữ tồn. Không tự đổi ngày mẫu để giả làm dữ liệu mới.
 
@@ -62,7 +66,7 @@ Ngưỡng **24 giờ cho snapshot**, **30 phút cho giữ tồn prepay** và **h
 
 ## Dữ liệu và kiến trúc
 
-- SQLite: `server/data/nexus-oms.db`; session keys trong `server/data/keys`. Các đường dẫn này được Git ignore.
+- SQLite: `backend/data/nexus-oms.db`; session keys trong `backend/data/keys`. Các đường dẫn này được Git ignore.
 - Một aggregate JSON trong SQLite, ghi bằng giao dịch immediate để serialize các thay đổi đơn/tồn/journal/outbox. Phù hợp dữ liệu nhỏ trên máy local. Cần chuẩn hóa bảng, migration và đo tải trước khi tăng quy mô.
 - Mọi mutation nghiệp vụ có expectedVersion và requestId chống ghi đè/retry trùng. Commit batch có tính idempotent theo batch. Sự kiện nguồn cũ vẫn có receipt và quyết định Stale/Conflict/Defer.
 - Local outbox và audit được ghi cùng giao dịch với thay đổi nghiệp vụ. `LocalRecorded` không có nghĩa đã giao tới dịch vụ ngoài; lệnh kho có PendingExport/Exported.
@@ -72,11 +76,24 @@ Ngưỡng **24 giờ cho snapshot**, **30 phút cho giữ tồn prepay** và **h
 ## Kiểm tra
 
 ```powershell
+cd frontend
 npm run typecheck
 npm run lint
 npm run build
 npm run test:api
 ```
+
+## Chạy bằng container
+
+Từ thư mục gốc, chạy `docker compose up --build`. Frontend được phục vụ tại `http://127.0.0.1:5173`, API chỉ được công bố cục bộ tại `http://127.0.0.1:5080`, và dữ liệu SQLite nằm trong volume `oms-data`. Cấu trúc triển khai tách rõ `frontend/` và `backend/`; reverse proxy của frontend chuyển `/api` vào backend cùng origin.
+
+## Thử bàn giao OMS–WMS
+
+Chạy hai API trên máy cục bộ, dùng cơ sở dữ liệu thử riêng. Trong WMS, cấu hình `OmsIntegration__WarehouseId=WH-DEMO` và `OmsIntegration__Token` bằng token thử riêng. Trong OMS, cấu hình `Wms__BaseUrl=http://127.0.0.1:5118`, đặt cùng token tại `Wms__Token` và chọn vị trí bằng `Wms__DefaultLocation` hoặc `Wms__Locations__<SKU>`. Giá trị URL HTTP chỉ được phép trên loopback.
+
+Tạo đơn có SKU đã được khai báo ở hai hệ thống rồi giữ tồn, phát lệnh và chọn **Gửi lệnh sang WMS**. Sau khi kho đóng gói hoặc bàn giao, dùng **Đồng bộ trạng thái WMS** trên đơn. Gửi lại dùng cùng mã và vị trí đã lưu. WMS là nguồn chứng cứ vật lý, còn số tồn OMS trong bản thử nghiệm vẫn là bản chiếu cục bộ được cập nhật từ kết quả đó. Kho cần đủ tồn cho toàn bộ lệnh. Đơn nhiều dòng chỉ tiến tới mốc đóng gói hoặc bàn giao khi mọi dòng đạt mốc tương ứng.
+
+Phạm vi gửi lệnh hiện tại là số lượng EA nguyên, không cần serial. Phê duyệt hủy vẫn theo nguồn đơn. Để ghi ACK bằng chứng cứ WMS, các phiếu liên kết phải được WMS hủy trước bàn giao. Đơn đã yêu cầu gửi nhưng chưa rõ WMS đã nhận cần xác minh và gửi lại cùng mã. Tự động nhận kết quả, bàn giao một phần, hoàn từng dòng và tích hợp Finance chưa nằm trong luồng này.
 
 Kiểm thử API tự mở cổng 5081, tạo DB riêng trong `.test-data`, dừng tiến trình sau kiểm tra. Không thay đổi DB đang dùng ở cổng 5080. Bao gồm nhập/chống trùng, reserve đồng thời, concurrency version, refund, return/QC, quyền shop, phê duyệt và dữ liệu sau restart.
 

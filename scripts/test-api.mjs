@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 
 const root = resolve(import.meta.dirname, '..');
+const backend = join(root, 'backend');
+const apiDll = process.argv[2] ? resolve(process.argv[2]) : join(backend, 'bin/Debug/net10.0/NexusOms.Api.dll');
 await mkdir(join(root, '.test-data'), { recursive: true });
 const testDir = await mkdtemp(join(root, '.test-data', 'api-'));
 const base = 'http://127.0.0.1:5081';
@@ -13,12 +15,16 @@ const now = new Date().toISOString();
 const future = new Date(Date.now() + 86400000).toISOString();
 const from = new Date(Date.now() - 86400000).toISOString();
 async function start() {
-  child = spawn('dotnet', [join(root, 'server/bin/Debug/net10.0/NexusOms.Api.dll'), '--urls', base, '--DataPath', join(testDir, 'test.db')], { cwd: join(root, 'server'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn('dotnet', [apiDll, '--urls', base, '--DataPath', join(testDir, 'test.db')], {
+    cwd: backend, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, DOTNET_ENVIRONMENT: 'Development', ASPNETCORE_ENVIRONMENT: 'Development' },
+  });
   child.stdout.on('data', d => { output += d; }); child.stderr.on('data', d => { output += d; });
-  for (let i = 0; i < 100; i++) {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(output);
-    try { if ((await fetch(base + '/api/health')).ok) return; } catch { /* wait for local process */ }
-    await new Promise(r => setTimeout(r, 100));
+    try { if ((await fetch(base + '/api/health', { signal: AbortSignal.timeout(1000) })).ok) return; } catch { /* wait for local process */ }
+    await new Promise(r => setTimeout(r, 200));
   }
   throw new Error('API startup timeout: ' + output);
 }
@@ -54,10 +60,11 @@ try {
   await start();
   await call('/workspace', undefined, { status: 401, user: 'anonymous' }); check('API requires authenticated session');
   await call('/login', { username: 'admin', password: 'wrong' }, { status: 401 }); check('Invalid local password rejected');
-  for (const user of ['admin', 'ops', 'checker', 'viewer', 'shopb']) await login(user);
+  for (const user of ['admin', 'ops', 'ops2', 'checker', 'viewer', 'shopb']) await login(user);
   await call('/imports/preview', {}, { status: 403, header: false }); check('Mutation without CSRF header rejected');
   await call('/workspace', undefined, { user: 'shopb', status: 403 });
   await call('/reports/export?from=' + from + '&to=' + future, undefined, { user: 'shopb', status: 403 }); check('Cross-shop reads and export rejected by API');
+  await call('/reports/export?from=' + from + '&to=' + future, undefined, { user: 'viewer', status: 403 }); check('Viewer cannot export reports');
   check('Operational data starts empty', (await workspace()).orders.length === 0);
   await call('/imports/preview', { kind: null }, { status: 400 }); check('Null request fields rejected');
   await importRows('sku', ['LE-DEMO,A,"Máy, thử nghiệm",EA,false', 'LE-DEMO,B,Sản phẩm B,EA,false']);
@@ -123,9 +130,12 @@ try {
   const caseAct = async (action, extra = {}, options = {}) => { const r = await call(`/cases/${c.id}/actions`, { requestId: crypto.randomUUID(), expectedVersion: c.version, action, ...extra }, options); if (!options.status) c = r.payload; return r.payload; };
   await caseAct('WAIT_EXTERNAL', { evidence: 'TICKET-1' });
   await caseAct('CLOSE', { evidence: 'TICKET-1', verifiedOutcome: 'Sent ticket' }, { status: 409 }); check('Ticket alone cannot close exception');
-  await caseAct('PROPOSE', { evidence: 'REPLY-1', proposedAction: 'Resolve mapping' });
+  await caseAct('PROPOSE', { evidence: 'REPLY-1', proposedAction: 'Resolve mapping' }, { user: 'ops' });
+  await caseAct('APPROVE', {}, { user: 'ops2', status: 403 }); check('Same-role colleague ops2 cannot approve case without checker/admin role');
   await caseAct('APPROVE', {}, { status: 409 }); check('Maker cannot approve own case');
   await caseAct('APPROVE', {}, { user: 'checker' }); await caseAct('CLOSE', { evidence: 'VERIFIED-1', verifiedOutcome: 'Mapping verified' });
+  w = await workspace();
+  check('Same-role employees ops and ops2 keep distinct actor IDs in audit', w.users.some(u => u.id === 'ops') && w.users.some(u => u.id === 'ops2') && w.events.some(e => e.type === 'Case:PROPOSE' && e.actor === 'ops') && !w.events.some(e => e.type === 'Case:PROPOSE' && e.actor === 'ops2'));
   check('Independent approval and verified outcome close case', c.status === 'Closed');
   w = await workspace(); let settings = w.settings;
   const configAct = async (action, options = {}) => { settings = (await call('/settings/actions', { requestId: crypto.randomUUID(), expectedVersion: settings.version, action, checkpoint: 'TEST-CHECKPOINT' }, options)).payload; };
@@ -142,6 +152,8 @@ try {
   await writeFile(join(testDir, 'report.xlsx'), xlsxBytes);
   const beforeRestart = (await workspace()).orders.length;
   await stop(); await start(); await login('admin'); check('SQLite data persists across API restart', (await workspace()).orders.length === beforeRestart);
+  const logoutRes = await call('/logout', {}, { user: 'ops2', status: 204 });
+  check('Logout clears local session cookie', (logoutRes.response.headers.get('set-cookie') || '').includes('1970'));
   console.log(`\n${count} checks passed. Isolated database: ${testDir}`);
 } catch (e) { console.error(output.slice(-6000)); throw e; }
 finally { await stop(); }
